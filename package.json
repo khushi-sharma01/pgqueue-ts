@@ -1,7 +1,7 @@
 {
   "name": "pgqueue-ts",
   "version": "1.0.0",
-  "description": "",
+  "description": "A Postgres-backed job queue in TypeScript: SKIP LOCKED claiming, leases, retries and a crash test.",
   "main": "index.js",
   "directories": {
     "doc": "docs"

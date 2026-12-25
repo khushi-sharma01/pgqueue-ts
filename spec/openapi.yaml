@@ -87,6 +87,36 @@ paths:
               schema:
                 $ref: '#/components/schemas/QueueStats'
 
+  /v1/jobs/{id}/requeue:
+    post:
+      summary: Requeue a dead job
+      description: |
+        Moves a job in the `dead` state back to `queued` with a fresh set of attempts.
+        Any other state is refused with 409.
+      operationId: requeueJob
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The requeued job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The job exists but is not dead
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /healthz:
     get:
       summary: Liveness check
@@ -103,16 +133,15 @@ paths:
                     type: string
                     example: ok
 
-  # Stretch goals, not part of the core build:
-  #   POST /v1/jobs/{id}/requeue   move a dead job back to queued
-  #   GET  /metrics                Prometheus metrics
+  # Not implemented yet: GET /metrics (Prometheus).
 
 components:
   schemas:
     JobType:
       type: string
-      enum: [noop, hash, flaky, probe]
-      description: Stretch types to add later are `sleep` and `llm_call`.
+      enum: [noop, hash, flaky, probe, sleep]
+      description: |
+        Built-in handlers only. `llm_call` is a stretch type that is not implemented.
 
     JobState:
       type: string
