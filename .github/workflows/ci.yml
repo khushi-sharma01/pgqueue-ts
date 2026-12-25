@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, development]
   pull_request:
 
 jobs:
@@ -23,9 +23,6 @@ jobs:
   conformance:
     name: Conformance tests
     runs-on: ubuntu-latest
-    # Week 1: these tests fail on purpose (no API yet).
-    # Delete this line once the conformance suite is green.
-    continue-on-error: true
     services:
       postgres:
         image: postgres:16
@@ -53,12 +50,16 @@ jobs:
       - name: Load schema
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f spec/schema.sql
 
-      # From week 2 on, start the API and worker here, then wait for /healthz:
-      # - name: Start API and worker
-      #   run: |
-      #     npm run build
-      #     node dist/src/api/server.js &
-      #     node dist/src/worker/main.js &
-      #     npx wait-on http://localhost:3000/healthz
+      # The suite starts and kills its own worker processes (spec/worker-contract.md),
+      # so CI only has to run the API it talks to over HTTP.
+      - name: Build and start the API
+        run: |
+          npm run build
+          node dist/src/api/server.js &
+          for i in $(seq 1 50); do
+            curl -sf "$API_URL/healthz" && break
+            sleep 0.2
+          done
+          curl -sf "$API_URL/healthz" > /dev/null
 
       - run: npm run test:conformance
