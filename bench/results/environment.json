@@ -1,0 +1,39 @@
+{
+  "recorded_at": "2026-12-25T19:00:02.399Z",
+  "commit": "1fecd9c7bf311692ddaf572567a6220a008bc1e5",
+  "node": "v22.24.0",
+  "platform": "linux 7.3.4",
+  "cpus": 1,
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "total_memory_mb": 1993,
+  "postgres": "PostgreSQL 19.0 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit",
+  "postgres_settings": {
+    "fsync": "on",
+    "synchronous_commit": "on",
+    "full_page_writes": "on",
+    "max_connections": "200"
+  },
+  "k6": null,
+  "working_tree_dirty": true,
+  "config": {
+    "databaseUrl": "postgres://pgqueue:pgqueue@localhost:5432/pgqueue",
+    "apiUrl": "http://localhost:3000",
+    "s1": {
+      "queue": "bench-s1",
+      "requestsTargetP99": 250
+    },
+    "s2": {
+      "queue": "bench-s2",
+      "jobs": 20000,
+      "concurrency": 8,
+      "claimBatch": 10
+    },
+    "s3": {
+      "queue": "bench-s3",
+      "jobs": 500,
+      "iterations": 100000,
+      "concurrency": 4,
+      "claimBatch": 1
+    }
+  }
+}

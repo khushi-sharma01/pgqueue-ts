@@ -1,0 +1,35 @@
+{
+  "scenario": "s3",
+  "run": 1,
+  "iterations_per_job": 100000,
+  "modes": [
+    {
+      "hash_execution": "threads",
+      "jobs": 500,
+      "completed": 500,
+      "dead": 0,
+      "startup_s": 0.44,
+      "drain_s": 4.43,
+      "jobs_per_s": 112.9,
+      "oldest_queued_age_seconds_at_end": 0,
+      "worker": {
+        "peak_rss_kb": 94880,
+        "cpu_seconds": 4.12
+      }
+    },
+    {
+      "hash_execution": "inline",
+      "jobs": 500,
+      "completed": 500,
+      "dead": 0,
+      "startup_s": 0.22,
+      "drain_s": 4.64,
+      "jobs_per_s": 107.8,
+      "oldest_queued_age_seconds_at_end": 0,
+      "worker": {
+        "peak_rss_kb": 84776,
+        "cpu_seconds": 4.16
+      }
+    }
+  ]
+}

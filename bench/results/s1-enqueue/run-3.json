@@ -1,0 +1,104 @@
+{
+  "scenario": "s1",
+  "run": 3,
+  "elapsed_s": 44.7,
+  "enqueue_rate_per_s": 1048.4,
+  "max_rate_p99_under_target": 1858.6,
+  "target_p99_ms": 250,
+  "total_requests": 46861,
+  "latency_ms": {
+    "p50": 8.8,
+    "p95": 345.7,
+    "p99": 414.2,
+    "max": 469.8
+  },
+  "error_rate": 0,
+  "buckets": [
+    {
+      "window_start_s": 0,
+      "requests": 822,
+      "rate_per_s": 164.4,
+      "p50_ms": 1.2,
+      "p95_ms": 2.1,
+      "p99_ms": 5.9,
+      "max_ms": 35
+    },
+    {
+      "window_start_s": 5,
+      "requests": 1470,
+      "rate_per_s": 294,
+      "p50_ms": 0.9,
+      "p95_ms": 1.6,
+      "p99_ms": 3,
+      "max_ms": 5.9
+    },
+    {
+      "window_start_s": 10,
+      "requests": 2342,
+      "rate_per_s": 468.4,
+      "p50_ms": 0.8,
+      "p95_ms": 2.1,
+      "p99_ms": 9.8,
+      "max_ms": 22.6
+    },
+    {
+      "window_start_s": 15,
+      "requests": 3606,
+      "rate_per_s": 721.2,
+      "p50_ms": 0.7,
+      "p95_ms": 3.2,
+      "p99_ms": 10.6,
+      "max_ms": 45.9
+    },
+    {
+      "window_start_s": 20,
+      "requests": 5473,
+      "rate_per_s": 1094.6,
+      "p50_ms": 0.8,
+      "p95_ms": 4.8,
+      "p99_ms": 16.4,
+      "max_ms": 62.4
+    },
+    {
+      "window_start_s": 25,
+      "requests": 8061,
+      "rate_per_s": 1612.2,
+      "p50_ms": 2.2,
+      "p95_ms": 20.6,
+      "p99_ms": 33,
+      "max_ms": 63.4
+    },
+    {
+      "window_start_s": 30,
+      "requests": 9293,
+      "rate_per_s": 1858.6,
+      "p50_ms": 17.1,
+      "p95_ms": 142,
+      "p99_ms": 207.8,
+      "max_ms": 307
+    },
+    {
+      "window_start_s": 35,
+      "requests": 8748,
+      "rate_per_s": 1749.6,
+      "p50_ms": 159.6,
+      "p95_ms": 403.4,
+      "p99_ms": 428.4,
+      "max_ms": 469.8
+    },
+    {
+      "window_start_s": 40,
+      "requests": 7046,
+      "rate_per_s": 1409.2,
+      "p50_ms": 212.8,
+      "p95_ms": 403,
+      "p99_ms": 431.8,
+      "max_ms": 462.8
+    }
+  ],
+  "queued_at_end": 46861,
+  "api": {
+    "peak_rss_kb": 109108,
+    "cpu_seconds": 10.81
+  }
+}

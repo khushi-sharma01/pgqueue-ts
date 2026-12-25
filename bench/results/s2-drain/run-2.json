@@ -1,0 +1,15 @@
+{
+  "scenario": "s2",
+  "run": 2,
+  "jobs": 20000,
+  "completed": 20000,
+  "dead": 0,
+  "startup_s": 0.26,
+  "drain_s": 11.98,
+  "jobs_per_s": 1670,
+  "oldest_queued_age_seconds_at_end": 0,
+  "worker": {
+    "peak_rss_kb": 79412,
+    "cpu_seconds": 1.56
+  }
+}
