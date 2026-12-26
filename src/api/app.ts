@@ -47,7 +47,9 @@ const enqueueSchema = {
 
 export function buildApp(options: { logger?: boolean } = {}): FastifyInstance {
   const app = Fastify({
-    logger: options.logger ?? process.env.NODE_ENV !== 'test',
+    // LOG_LEVEL=warn keeps the conformance run readable; scripts/run-conformance.mjs
+    // sets it so the suite prints test results and not a line per request.
+    logger: options.logger ?? (process.env.NODE_ENV === 'test' ? false : { level: process.env.LOG_LEVEL ?? 'info' }),
   });
 
   // Every error leaves in the shape spec/openapi.yaml documents.
