@@ -114,14 +114,44 @@ Workers run a fixed set of handlers, never arbitrary user code.
 | `probe` | writes its start and end to `job_runs` and sleeps `ms` | the crash and contention tests |
 | `sleep` | waits `ms` | I/O-shaped work |
 
-## Running it
+## Run it yourself
+
+Needs Node 22 (see `.nvmrc`) and Docker. Postgres comes from `infra/docker-compose.yml`
+(Postgres 16 on `localhost:5432`, user and password `pgqueue`, database `pgqueue`), so you
+do not need your own database. The compose file mounts `spec/schema.sql` into the container's
+init directory, which applies the schema the first time the volume is created.
 
 ```bash
-docker compose -f infra/docker-compose.yml up -d   # Postgres 16 with the schema applied
-npm ci
-npm run build
+git clone https://github.com/khushi-sharma01/pgqueue-ts.git
+cd pgqueue-ts
+make up             # start Postgres in Docker; ~5 s, or ~40 s the first time while the image pulls
+make wait-db        # blocks until it accepts connections
+npm ci              # ~40 s with a warm npm cache, up to ~2 min cold
+make test-conformance   # builds, starts the API on :3000, runs the suite; ~35 s
+make bench          # needs k6; 3 runs per scenario, then writes the report; ~6 min
+make report         # rebuilds bench/results/summary.md from the recorded runs
+```
 
-npm run dev:api                                    # API on :3000
+What a passing run looks like:
+
+- `make test-conformance` ends with `Test Files 5 passed (5)` and `Tests 6 passed (6)`,
+  in about 26 s of test time. That is crash recovery, contention (10,000 jobs), delayed
+  jobs, retries and dead-letter, and idempotency.
+- `make bench` prints one line per run, for example
+  `S2 drain 20k noop jobs run 1 ... 1712 jobs/s, 20000/20000 completed`, and finishes by
+  writing `bench/results/summary.md`. Your numbers will not match the ones in this README
+  and should not: those came from a 1 vCPU box. What should hold on your machine is that
+  repeated runs land close to each other.
+
+`make bench` needs k6 on your `PATH` (`brew install k6` on macOS, or see the
+[k6 install docs](https://grafana.com/docs/k6/latest/set-up/install-k6/)), or point
+`K6_BIN` at the binary. If you already have Postgres on port 5432, change the published
+port in `infra/docker-compose.yml` and pass `DATABASE_URL` to `make`.
+
+## Run it in development
+
+```bash
+npm run dev:api     # API on :3000
 DATABASE_URL=postgres://pgqueue:pgqueue@localhost:5432/pgqueue \
   QUEUES=default WORKER_CONCURRENCY=8 npm run dev:worker
 
@@ -129,12 +159,7 @@ curl -X POST localhost:3000/v1/jobs -H 'Content-Type: application/json' \
   -d '{"queue":"default","type":"noop","payload":{}}'
 ```
 
-Tests:
-
-```bash
-npm test              # unit tests (no database)
-make test-conformance # builds, starts the API, runs spec/conformance against Postgres
-```
+`npm test` runs the unit tests and needs no database.
 
 The conformance suite is black-box: it talks to `API_URL` and `DATABASE_URL` and starts
 worker processes through `WORKER_CMD` (default `node dist/src/worker/main.js`), so it
