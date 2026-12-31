@@ -13,7 +13,9 @@ Any implementation of the queue must follow it.
 | `LEASE_SECONDS` | 30 | Lease length given to a claimed job |
 | `REAPER_INTERVAL_SECONDS` | 5 | How often the process scans for expired leases |
 
-Heartbeat interval is `LEASE_SECONDS / 3`.
+Heartbeat interval is `LEASE_SECONDS / 3`. Each claimed row carries a distinct
+lease token; all renewals and terminal updates require the token, current owner
+and unexpired lease. Renewals cover all held claims in a batch.
 
 ## Worker ids
 

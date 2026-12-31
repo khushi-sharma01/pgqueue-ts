@@ -85,7 +85,9 @@ export async function waitForAllFinished(queue: string, total: number, timeoutMs
     if (finished >= total) return;
     await sleep(500);
   }
-  throw new Error(`Only ${finished}/${total} jobs finished in queue ${queue} within ${timeoutMs}ms`);
+  throw new Error(
+    `Only ${finished}/${total} jobs finished in queue ${queue} within ${timeoutMs}ms`,
+  );
 }
 
 // ---- Worker launcher -------------------------------------------------------
@@ -93,6 +95,7 @@ export async function waitForAllFinished(queue: string, total: number, timeoutMs
 export interface WorkerOptions {
   queue: string;
   concurrency?: number; // concurrent claim loops inside the process
+  claimBatch?: number;
   leaseSeconds?: number;
   reaperIntervalSeconds?: number;
 }
@@ -118,6 +121,7 @@ export function startWorker(opts: WorkerOptions): ChildProcess {
       DATABASE_URL,
       QUEUES: opts.queue,
       WORKER_CONCURRENCY: String(opts.concurrency ?? 4),
+      CLAIM_BATCH: String(opts.claimBatch ?? 4),
       LEASE_SECONDS: String(opts.leaseSeconds ?? 30),
       REAPER_INTERVAL_SECONDS: String(opts.reaperIntervalSeconds ?? 5),
     },

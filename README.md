@@ -24,15 +24,24 @@ below, and the crash test kills a worker with `kill -9` on every run.
 Workers talk to Postgres directly, not through the API, so the claim path is the hot
 path and the API stays free for enqueues.
 
+## Interactive worker crash playground
+
+Run a real failure experiment locally: watch a worker claim a job, terminate it,
+observe the lease expire, and see a replacement worker recover the same job.
+The React dashboard reads actual database state and worker events.
+
+See [playground/README.md](playground/README.md) for the isolated PostgreSQL setup
+and two-terminal start instructions. The demo is local-only by design.
+
 ## What it guarantees, and what it does not
 
 Delivery is **at-least-once**. A worker that finishes the work and dies before acking
 means the job runs again after the lease expires, so handlers have to be idempotent.
-Exactly-once holds only while nothing fails.
+The healthy contention test demonstrates single execution in that scenario; it is not an exactly-once guarantee.
 
 What the tests actually prove, on every run:
 
-- **No double processing.** 10,000 jobs, 16 concurrent claim loops: every job completes
+- **No double processing in the healthy contention test.** 10,000 jobs, 16 concurrent claim loops: every job completes
   exactly once, every loop takes part, and no two runs of one job overlap in time.
 - **A crash does not lose the job.** A `probe` job records its start in `job_runs`, the
   test kills the worker with `SIGKILL`, and the job restarts on a different worker once
@@ -58,7 +67,8 @@ WITH next AS (
 )
 UPDATE jobs j
 SET state = 'active', locked_by = $3,
-    locked_until = now() + make_interval(secs => $4), attempts = attempts + 1
+    lease_token = gen_random_uuid(),
+    locked_until = clock_timestamp() + make_interval(secs => $4), attempts = attempts + 1
 FROM next WHERE j.id = next.id
 RETURNING j.*;
 ```
@@ -67,15 +77,15 @@ RETURNING j.*;
 the locked row and takes the next one instead of waiting behind it. Claiming a batch
 amortizes the round trip, which is where most of the drain throughput comes from.
 
-**Leases and heartbeats.** A claim sets `locked_until = now() + LEASE_SECONDS`. Each
+**Leases and heartbeats.** A claim sets `locked_until = clock_timestamp() + LEASE_SECONDS`. Each
 claim loop heartbeats every `LEASE_SECONDS / 3` for every job it still holds, including
 the unstarted rest of a batch. Time always comes from the database, never from the
 worker's clock, so clock skew cannot shorten or extend a lease.
 
-**Fenced acks.** `ack`, `fail` and `heartbeat` all carry
-`WHERE id = $1 AND state = 'active' AND locked_by = $2`. If that updates no rows, the
-worker lost its lease: the reaper has already given the job to someone else, so the
-worker throws its result away instead of overwriting the new owner's work.
+**Fenced acks.** Each claim generates a unique lease token. Ack, fail and heartbeat
+require the current token, matching owner, active state, and an unexpired lease. If that updates no rows, the
+worker's lease is no longer valid (expired or reclaimed), so the
+worker throws its result away instead of overwriting the new owner's queue state. External side effects still require idempotency.
 
 **The reaper.** Every worker process scans for `state = 'active' AND locked_until < now()`
 and puts those jobs back to `queued`, or straight to `dead` when `attempts >= max_attempts`.
@@ -92,13 +102,13 @@ claim query already filters on `run_at <= now()`.
 
 ## API
 
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /v1/jobs` | Enqueue `{queue, type, payload, delay_ms?, max_attempts?, priority?}`, optional `Idempotency-Key` header. `201`, or `200` with the original job on a duplicate key. |
-| `GET /v1/jobs/{id}` | State, attempts, last error, timestamps. |
-| `GET /v1/queues/{name}/stats` | Counts by state and the age of the oldest queued job. |
-| `POST /v1/jobs/{id}/requeue` | Put a `dead` job back on the queue with fresh attempts. |
-| `GET /healthz` | Liveness. |
+| Endpoint                      | Purpose                                                                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /v1/jobs`               | Enqueue `{queue, type, payload, delay_ms?, max_attempts?, priority?}`, optional `Idempotency-Key` header. `201`, or `200` with the original job on a duplicate key. |
+| `GET /v1/jobs/{id}`           | State, attempts, last error, timestamps.                                                                                                                            |
+| `GET /v1/queues/{name}/stats` | Counts by state and the age of the oldest queued job.                                                                                                               |
+| `POST /v1/jobs/{id}/requeue`  | Put a `dead` job back on the queue with fresh attempts.                                                                                                             |
+| `GET /healthz`                | Liveness.                                                                                                                                                           |
 
 The contract lives in [spec/openapi.yaml](spec/openapi.yaml).
 
@@ -106,13 +116,13 @@ The contract lives in [spec/openapi.yaml](spec/openapi.yaml).
 
 Workers run a fixed set of handlers, never arbitrary user code.
 
-| Type | What it does | Used for |
-| --- | --- | --- |
-| `noop` | returns immediately | queue overhead, benchmarks S1 and S2 |
-| `hash` | SHA-256 over `n` blocks, in a `worker_threads` pool | CPU-bound work, benchmark S3 |
-| `flaky` | fails with probability `p` | retries, backoff, dead-letter |
-| `probe` | writes its start and end to `job_runs` and sleeps `ms` | the crash and contention tests |
-| `sleep` | waits `ms` | I/O-shaped work |
+| Type    | What it does                                           | Used for                             |
+| ------- | ------------------------------------------------------ | ------------------------------------ |
+| `noop`  | returns immediately                                    | queue overhead, benchmarks S1 and S2 |
+| `hash`  | SHA-256 over `n` blocks, in a `worker_threads` pool    | CPU-bound work, benchmark S3         |
+| `flaky` | fails with probability `p`                             | retries, backoff, dead-letter        |
+| `probe` | writes its start and end to `job_runs` and sleeps `ms` | the crash and contention tests       |
+| `sleep` | waits `ms`                                             | I/O-shaped work                      |
 
 ## Run it yourself
 
@@ -171,18 +181,28 @@ Configuration for a worker: `DATABASE_URL`, `QUEUES`, `WORKER_CONCURRENCY` (4),
 interval is `LEASE_SECONDS / 3`. SIGTERM stops claiming, lets in-flight jobs finish for
 up to 30 s, then exits.
 
+## Migrating an existing database
+
+Stop the API and workers before applying
+`psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f spec/migrations/001-lease-token.sql`.
+Existing active leases are recovered after expiry. Fresh databases already include
+the column in spec/schema.sql.
+
 ## Benchmarks
+
+The figures below are the original baseline, recorded before lease-token and
+batch-heartbeat hardening. Rerun the benchmark for performance of this revision.
 
 Three runs per scenario, medians below. Full tables, per-run JSON and the machine's
 details are in [bench/results/summary.md](bench/results/summary.md).
 
-| Metric | Median | Min | Max |
-| --- | --- | --- | --- |
-| S1 enqueue rate at p99 < 250 ms | 1976 req/s | 1859 | 2125 |
-| S1 p99 at the 4800 req/s stage | 410 ms | 347 | 414 |
-| S2 drain, 20k `noop` jobs | 1670 jobs/s | 1580 | 1711 |
-| S3 `hash`, `worker_threads` | 106 jobs/s | 106 | 113 |
-| S3 `hash`, inline on the event loop | 106 jobs/s | 106 | 108 |
+| Metric                              | Median      | Min  | Max  |
+| ----------------------------------- | ----------- | ---- | ---- |
+| S1 enqueue rate at p99 < 250 ms     | 1976 req/s  | 1859 | 2125 |
+| S1 p99 at the 4800 req/s stage      | 410 ms      | 347  | 414  |
+| S2 drain, 20k `noop` jobs           | 1670 jobs/s | 1580 | 1711 |
+| S3 `hash`, `worker_threads`         | 106 jobs/s  | 106  | 113  |
+| S3 `hash`, inline on the event loop | 106 jobs/s  | 106  | 108  |
 
 The recording machine was **1 vCPU, 2 GB**, Node 22, Postgres 19 on the same box, with
 default durability. That single core is the important caveat: the API and the workers
