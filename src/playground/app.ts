@@ -26,6 +26,9 @@ export function buildPlayground(demo: Playground) {
     reply.header('Cache-Control', 'no-store');
     return payload;
   });
+  app.get('/metrics', async (_request, reply) =>
+    reply.type(demo.metrics.registry.contentType).send(await demo.metrics.registry.metrics()),
+  );
   app.post('/v1/demo/sessions', async (_request, reply) =>
     reply.code(201).send(await demo.start()),
   );

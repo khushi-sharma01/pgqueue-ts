@@ -28,8 +28,9 @@ try {
     "DELETE FROM job_runs WHERE job_id IN (SELECT id FROM jobs WHERE queue LIKE 'playground-%')",
   );
   await db.query("DELETE FROM jobs WHERE queue LIKE 'playground-%'");
-  await app.listen({ host: '127.0.0.1', port: 3001 });
-  console.log('Playground API listening at http://127.0.0.1:3001');
+  const host = process.env.DEMO_BIND_HOST ?? '127.0.0.1';
+  await app.listen({ host, port: 3001 });
+  console.log(`Playground API listening at http://${host}:3001`);
 } catch (err) {
   await app.close();
   lock.release();

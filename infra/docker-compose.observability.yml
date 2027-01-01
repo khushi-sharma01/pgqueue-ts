@@ -57,7 +57,41 @@ services:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: pgqueue-local
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["127.0.0.1:3002:3000"]
+  demo-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: pgqueue
+      POSTGRES_PASSWORD: pgqueue
+      POSTGRES_DB: pgqueue_demo
+    volumes:
+      - ../spec/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgqueue -d pgqueue_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  playground-api:
+    <<: *runtime
+    depends_on:
+      demo-db:
+        condition: service_healthy
+    command: ["node", "dist/src/playground/server.js"]
+    environment:
+      DEMO_MODE: "true"
+      DEMO_DATABASE_URL: postgres://pgqueue:pgqueue@demo-db:5432/pgqueue_demo
+      DEMO_BIND_HOST: 0.0.0.0
+      LOG_LEVEL: info
+    ports: ["127.0.0.1:3001:3001"]
+  playground-web:
+    build:
+      context: ../playground/web
+    depends_on:
+      - playground-api
+    environment:
+      PLAYGROUND_API_URL: http://playground-api:3001
+    ports: ["127.0.0.1:5173:5173"]

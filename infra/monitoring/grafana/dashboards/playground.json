@@ -1,0 +1,364 @@
+{
+  "uid": "pgqueue-playground",
+  "title": "PGQueue | Playground crash recovery",
+  "schemaVersion": 39,
+  "refresh": "1s",
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Experiments started",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Total since Playground API started.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_experiments_total",
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Worker crashes",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Confirmed demo crash requests.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_worker_crashes_total",
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Expired leases reaped",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Actual reaper log events for the demo job.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_leases_reaped_total",
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Verified recoveries",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Completed jobs verified as reclaimed by a different worker.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_recoveries_total",
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Job state",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "description": "One-hot state from PostgreSQL; a brief queued state may fall between samples.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_job_state",
+          "legendFormat": "{{state}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 15,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 6,
+      "title": "Worker processes running",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "description": "0 means not running; 1 means running.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_worker_running",
+          "legendFormat": "Worker {{worker}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 15,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 7,
+      "title": "Lease time remaining",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Remaining lease from the PostgreSQL clock.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_lease_remaining_seconds",
+          "legendFormat": "",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 15,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 8,
+      "title": "Job attempts",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Attempt count from the job row.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_attempts",
+          "legendFormat": "",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 15,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 9,
+      "title": "Last verified crash → reclaim",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 5
+      },
+      "description": "Zero before the first successful recovery; retained after reset.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pgqueue_playground_last_recovery_seconds",
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Playground scrape health",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pgqueue-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 5
+      },
+      "description": "1 means Prometheus can scrape the stable orchestrator endpoint.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"playground\"}",
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "values": false
+        }
+      }
+    }
+  ],
+  "tags": ["pgqueue", "playground"]
+}

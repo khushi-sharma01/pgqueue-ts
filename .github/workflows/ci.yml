@@ -82,3 +82,19 @@ jobs:
           cache-dependency-path: playground/web/package-lock.json
       - run: npm ci --prefix playground/web
       - run: npm --prefix playground/web run build
+
+  playground-observability:
+    name: Playground Prometheus and Grafana integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: docker compose -f infra/docker-compose.observability.yml up --build -d --wait
+      - run: node scripts/playground-observability-test.mjs
+      - if: failure()
+        run: docker compose -f infra/docker-compose.observability.yml logs --tail=150
+      - if: always()
+        run: docker compose -f infra/docker-compose.observability.yml down -v
