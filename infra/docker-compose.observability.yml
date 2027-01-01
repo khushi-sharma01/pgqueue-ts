@@ -19,7 +19,7 @@ services:
     volumes:
       - ../spec/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pgqueue -d pgqueue"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pgqueue -d pgqueue"]
       interval: 2s
       timeout: 3s
       retries: 20
@@ -71,7 +71,7 @@ services:
     volumes:
       - ../spec/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pgqueue -d pgqueue_demo"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pgqueue -d pgqueue_demo"]
       interval: 2s
       timeout: 3s
       retries: 20
@@ -87,11 +87,22 @@ services:
       DEMO_BIND_HOST: 0.0.0.0
       LOG_LEVEL: info
     ports: ["127.0.0.1:3001:3001"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/metrics').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
   playground-web:
     build:
       context: ../playground/web
     depends_on:
-      - playground-api
+      playground-api:
+        condition: service_healthy
     environment:
       PLAYGROUND_API_URL: http://playground-api:3001
     ports: ["127.0.0.1:5173:5173"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
