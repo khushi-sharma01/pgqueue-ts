@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
+import { PlaygroundMetrics } from './metrics.js';
 import { enqueueJob, type JobState } from '../db/queries.js';
 
 type WorkerState = 'not-started' | 'running' | 'crashed' | 'stopped';
@@ -34,6 +35,8 @@ type Session = {
   timer: ReturnType<typeof setTimeout>;
   lastState?: JobState;
   lastAttempts?: number;
+  countedReap?: boolean;
+  countedRecovery?: boolean;
 };
 
 export class DemoError extends Error {
@@ -46,6 +49,7 @@ export class DemoError extends Error {
 }
 
 export class Playground {
+  readonly metrics = new PlaygroundMetrics();
   private session?: Session;
   private starting = false;
   private closing = false;
@@ -64,6 +68,10 @@ export class Playground {
   }
 
   private record(s: Session, kind: string, message: string, at = new Date().toISOString()) {
+    if (this.session === s && kind === 'reaped' && !s.countedReap) {
+      s.countedReap = true;
+      this.metrics.reaped.inc();
+    }
     if (s.events.length < 100) s.events.push({ at, kind, message });
   }
 
@@ -167,6 +175,10 @@ export class Playground {
       this.lastStart = Date.now();
       this.record(s, 'enqueued', 'Probe job inserted into PostgreSQL');
       s.a = this.worker(s, 'A');
+      this.metrics.experiments.inc();
+      this.metrics.active.set(1);
+      this.metrics.setState('queued');
+      this.metrics.setWorkers(true, false);
       return { id, jobId: job.id };
     } finally {
       this.starting = false;
@@ -222,6 +234,28 @@ export class Playground {
       await Promise.all([this.stop(s.a), this.stop(s.b)]);
     }
     const second = runs[1];
+    const recovered = Boolean(
+      s.crashedAt &&
+      job.state === 'completed' &&
+      second?.finished_at &&
+      !runs[0]?.finished_at &&
+      second.worker_id !== runs[0]?.worker_id,
+    );
+    const recoveryMs =
+      s.crashedAt && second
+        ? Math.max(0, second.started_at.getTime() - Date.parse(s.crashedAt))
+        : null;
+    if (this.session === s) {
+      this.metrics.setState(job.state);
+      this.metrics.attempts.set(job.attempts);
+      this.metrics.lease.set((job.remaining_ms ?? 0) / 1000);
+      this.metrics.setWorkers(s.a?.state === 'running', s.b?.state === 'running');
+      if (recovered && !s.countedRecovery) {
+        s.countedRecovery = true;
+        this.metrics.recoveries.inc();
+        this.metrics.recovery.set((recoveryMs ?? 0) / 1000);
+      }
+    }
     return {
       id: s.id,
       queue: s.queue,
@@ -236,17 +270,8 @@ export class Playground {
         job.state === 'active' &&
         runs.length === 1 &&
         !runs[0]?.finished_at,
-      recovered: Boolean(
-        s.crashedAt &&
-        job.state === 'completed' &&
-        second?.finished_at &&
-        !runs[0]?.finished_at &&
-        second.worker_id !== runs[0]?.worker_id,
-      ),
-      recoveryMs:
-        s.crashedAt && second
-          ? Math.max(0, second.started_at.getTime() - Date.parse(s.crashedAt))
-          : null,
+      recovered,
+      recoveryMs,
       events: [...s.events].sort((a, b) => a.at.localeCompare(b.at)),
     };
   }
@@ -268,7 +293,9 @@ export class Playground {
       await this.stop(s.a, true);
       s.crashedAt = new Date().toISOString();
       this.record(s, 'crashed', 'Worker A terminated; heartbeats stopped', s.crashedAt);
+      this.metrics.crashes.inc();
       s.b = this.worker(s, 'B');
+      this.metrics.setWorkers(false, true);
       return { ok: true };
     } finally {
       s.busy = false;
@@ -297,6 +324,7 @@ export class Playground {
       throw err;
     }
     this.session = undefined;
+    this.metrics.clearSession();
   }
 
   async close() {

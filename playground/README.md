@@ -4,7 +4,37 @@ A local fault-injection lab using the real queue implementation: React and Fasti
 show a dedicated Node worker being killed, its lease expiring, the reaper
 requeuing the job, and a second worker acknowledging it.
 
-## Start locally
+## With Prometheus and Grafana
+
+From the repository root, stop any existing standalone Playground API and web
+processes so ports 3001 and 5173 are free, then run:
+
+```sh
+docker compose -f infra/docker-compose.observability.yml up --build -d
+```
+
+- Playground: http://127.0.0.1:5173
+- Raw metrics: http://127.0.0.1:3001/metrics
+- Prometheus: http://127.0.0.1:9090 (try `up{job="playground"}`)
+- Grafana: http://127.0.0.1:3002/d/pgqueue-playground (admin / pgqueue-local)
+
+Run the crash experiment and watch the dedicated dashboard. Worker A drops to
+zero, the lease counts down, the reaped counter grows, worker B claims attempt 2,
+and the verified recovery counter grows when B completes. The orchestrator
+exports these metrics independently of child workers, so killing A does not
+destroy its observed crash evidence. Recovery duration measures crash to
+reclaim, not crash to job completion. All counters are process-lifetime totals,
+and resetting the demo clears session gauges, not historical counters. A brief
+queued state may be missed by sampling; the actual reaper log event is counted.
+The one-second scrape interval is for this short experiment, not a general
+production recommendation.
+
+The combined stack binds host ports to loopback and uses a dedicated database.
+The API and web bind internally to the container network; do not expose them
+publicly. To stop, use `docker compose -f infra/docker-compose.observability.yml down`
+(add `-v` only to discard local lab data).
+
+## Start locally without monitoring
 
 From the repository root, with Node 22.21+ and Docker:
 
@@ -47,7 +77,7 @@ docker compose -f infra/docker-compose.playground.yml down -v
 - A separate disposable PostgreSQL database named pgqueue_demo is mandatory.
   Do not point this at a production database. The regular Fastify API does not
   expose any demo endpoints.
-- Only loopback hosts are bound. One session at a time, two-second creation
+- Host-published ports are bound to loopback. One session at a time, two-second creation
   cooldown, 120-second session lifetime, fixed probe payload and worker config.
 - State-changing requests require a custom header and allowed browser origin;
   the random session ID is a local capability. No client-provided PID, command,

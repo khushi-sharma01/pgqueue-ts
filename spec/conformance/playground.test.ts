@@ -9,7 +9,15 @@ it('isolates the demo and verifies a real SIGKILL and recovered probe', async ()
   const demo = new Playground(pool, DATABASE_URL);
   const app = buildPlayground(demo);
   const headers = { 'x-pgqueue-demo': '1' };
+  const scrape = async () => {
+    const response = await app.inject({ url: '/metrics' });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('text/plain');
+    return response.body;
+  };
   try {
+    expect(await scrape()).toContain('pgqueue_playground_worker_crashes_total 0');
+    expect(await scrape()).toContain('pgqueue_playground_session_active 0');
     expect((await app.inject({ method: 'POST', url: '/v1/demo/sessions' })).statusCode).toBe(403);
     expect(
       (
@@ -53,7 +61,28 @@ it('isolates the demo and verifies a real SIGKILL and recovered probe', async ()
     expect(snapshot.runs[0]?.finished_at).toBeNull();
     expect(snapshot.runs[1]?.finished_at).not.toBeNull();
     expect(snapshot.events.some((e) => e.kind === 'reaped')).toBe(true);
+    const metrics = await scrape();
+    for (const name of ['experiments', 'worker_crashes', 'leases_reaped', 'recoveries']) {
+      expect(metrics).toContain(`pgqueue_playground_${name}_total 1`);
+    }
+    expect(metrics).toContain('pgqueue_playground_job_state{state="completed"} 1');
+    expect(metrics).toContain('pgqueue_playground_attempts 2');
+    expect(metrics).toContain('pgqueue_playground_worker_running{worker="A"} 0');
+    expect(metrics).toContain('pgqueue_playground_worker_running{worker="B"} 0');
+    expect(metrics).not.toContain(id);
+    expect(metrics).not.toContain(jobId);
+    const duration = Number(
+      metrics.match(/pgqueue_playground_last_recovery_seconds ([0-9.]+)/)?.[1],
+    );
+    expect(duration).toBeGreaterThan(0);
+    await demo.snapshot(id);
+    expect(await scrape()).toBe(metrics);
     expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(204);
+    const resetMetrics = await scrape();
+    expect(resetMetrics).toContain('pgqueue_playground_session_active 0');
+    expect(resetMetrics).toContain('pgqueue_playground_attempts 0');
+    expect(resetMetrics).toContain('pgqueue_playground_job_state{state="completed"} 0');
+    expect(resetMetrics).toContain('pgqueue_playground_recoveries_total 1');
     expect((await pool.query('SELECT id FROM jobs WHERE id = $1', [jobId])).rowCount).toBe(0);
     expect((await pool.query('SELECT id FROM job_runs WHERE job_id = $1', [jobId])).rowCount).toBe(
       0,

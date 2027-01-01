@@ -270,7 +270,18 @@ Enqueue a job into the `reports` or `default` queue to see worker metrics.
 The API exports database job counts and health at `/metrics`; worker/reaper
 metrics are opt-in via `METRICS_PORT`, listening on loopback unless configured
 otherwise. Keep metrics and example credentials private. The lab has two reapers
-and one worker; the worker-crash Playground remains a separate disposable lab.
+and one regular worker. It also runs the Playground on its own disposable
+`pgqueue_demo` database. Stop any separately running Playground API/web processes
+before starting the combined stack (ports 3001/5173).
+
+Open http://127.0.0.1:5173, run the crash experiment, and open
+[PGQueue | Playground crash recovery](http://127.0.0.1:3002/d/pgqueue-playground).
+Prometheus scrapes the stable Playground API every second, even when a demo
+worker is killed. The dashboard shows worker state, lease time, attempt count,
+reaper events and verified recoveries. Counters persist until API restart;
+session gauges clear on reset. The requeued state can be too brief to appear
+in a scrape; the reaper event counter is the durable evidence during the API's lifetime.
+See [Playground monitoring](playground/README.md#with-prometheus-and-grafana).
 
 ```sh
 docker compose -f infra/docker-compose.observability.yml down -v
