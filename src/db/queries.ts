@@ -14,6 +14,7 @@ export interface JobRow {
   max_attempts: number;
   run_at: Date;
   locked_by: string | null;
+  lease_token: string | null;
   locked_until: Date | null;
   idempotency_key: string | null;
   last_error: string | null;
@@ -44,7 +45,7 @@ export interface QueueStats {
 }
 
 export const JOB_COLUMNS = `id, queue, type, payload, state, priority, attempts, max_attempts,
-  run_at, locked_by, locked_until, idempotency_key, last_error, created_at, finished_at`;
+  run_at, locked_by, lease_token, locked_until, idempotency_key, last_error, created_at, finished_at`;
 
 // Same columns, qualified for statements that join another relation.
 const JOB_COLUMNS_QUALIFIED = JOB_COLUMNS.split(',')
@@ -124,10 +125,7 @@ export async function getJob(id: string, db: Db = defaultPool): Promise<JobRow |
   return rows[0];
 }
 
-export async function getQueueStats(
-  queue: string,
-  db: Db = defaultPool,
-): Promise<QueueStats> {
+export async function getQueueStats(queue: string, db: Db = defaultPool): Promise<QueueStats> {
   const { rows } = await db.query<{
     state: JobState;
     n: number;
@@ -172,7 +170,8 @@ export async function claimJobs(
      UPDATE jobs j
      SET state = 'active',
          locked_by = $3,
-         locked_until = now() + make_interval(secs => $4::double precision),
+         lease_token = gen_random_uuid(),
+         locked_until = clock_timestamp() + make_interval(secs => $4::double precision),
          attempts = attempts + 1
      FROM next
      WHERE j.id = next.id
@@ -183,19 +182,27 @@ export async function claimJobs(
 }
 
 // Fenced: only the worker that holds the lease can extend it.
+export interface Lease {
+  id: string;
+  token: string;
+}
+
 export async function heartbeatJobs(
-  jobIds: string[],
+  leases: Lease[],
   workerId: string,
   leaseSeconds: number,
   db: Db = defaultPool,
 ): Promise<string[]> {
-  if (jobIds.length === 0) return [];
+  if (leases.length === 0) return [];
   const { rows } = await db.query<{ id: string }>(
-    `UPDATE jobs
-     SET locked_until = now() + make_interval(secs => $3::double precision)
-     WHERE id = ANY($1::uuid[]) AND state = 'active' AND locked_by = $2
-     RETURNING id`,
-    [jobIds, workerId, leaseSeconds],
+    `UPDATE jobs j
+     SET locked_until = clock_timestamp() + make_interval(secs => $4::double precision)
+     FROM unnest($1::uuid[], $2::uuid[]) AS held(id, token)
+     WHERE j.id = held.id AND j.lease_token = held.token
+       AND j.state = 'active' AND j.locked_by = $3
+       AND j.locked_until > clock_timestamp()
+     RETURNING j.id`,
+    [leases.map((l) => l.id), leases.map((l) => l.token), workerId, leaseSeconds],
   );
   return rows.map((r) => r.id);
 }
@@ -205,13 +212,15 @@ export async function heartbeatJobs(
 export async function ackJob(
   jobId: string,
   workerId: string,
+  token: string,
   db: Db = defaultPool,
 ): Promise<boolean> {
   const { rowCount } = await db.query(
     `UPDATE jobs
-     SET state = 'completed', finished_at = now(), locked_by = NULL, locked_until = NULL
-     WHERE id = $1 AND state = 'active' AND locked_by = $2`,
-    [jobId, workerId],
+     SET state = 'completed', finished_at = now(), locked_by = NULL, lease_token = NULL, locked_until = NULL
+     WHERE id = $1 AND state = 'active' AND locked_by = $2
+       AND lease_token = $3 AND locked_until > clock_timestamp()`,
+    [jobId, workerId, token],
   );
   return (rowCount ?? 0) > 0;
 }
@@ -219,6 +228,7 @@ export async function ackJob(
 export async function failJob(
   jobId: string,
   workerId: string,
+  token: string,
   error: string,
   retryDelaySeconds: number,
   db: Db = defaultPool,
@@ -227,14 +237,16 @@ export async function failJob(
     `UPDATE jobs
      SET state = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'queued' END,
          finished_at = CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END,
-         last_error = $3,
+         last_error = $4,
          locked_by = NULL,
+         lease_token = NULL,
          locked_until = NULL,
          run_at = CASE WHEN attempts >= max_attempts THEN run_at
-                       ELSE now() + make_interval(secs => $4::double precision) END
+                       ELSE now() + make_interval(secs => $5::double precision) END
      WHERE id = $1 AND state = 'active' AND locked_by = $2
+       AND lease_token = $3 AND locked_until > clock_timestamp()
      RETURNING state`,
-    [jobId, workerId, error, retryDelaySeconds],
+    [jobId, workerId, token, error, retryDelaySeconds],
   );
   return rows[0]?.state;
 }
@@ -257,22 +269,20 @@ export async function reapExpiredLeases(db: Db = defaultPool): Promise<Reaped[]>
                            THEN COALESCE(last_error, 'lease expired with no attempts left')
                            ELSE last_error END,
          locked_by = NULL,
+         lease_token = NULL,
          locked_until = NULL,
          run_at = CASE WHEN attempts >= max_attempts THEN run_at ELSE now() END
-     WHERE state = 'active' AND locked_until < now()
+     WHERE state = 'active' AND locked_until <= clock_timestamp()
      RETURNING id, queue, state, attempts`,
   );
   return rows;
 }
 
-export async function requeueJob(
-  jobId: string,
-  db: Db = defaultPool,
-): Promise<JobRow | undefined> {
+export async function requeueJob(jobId: string, db: Db = defaultPool): Promise<JobRow | undefined> {
   const { rows } = await db.query<JobRow>(
     `UPDATE jobs
      SET state = 'queued', attempts = 0, last_error = NULL, locked_by = NULL,
-         locked_until = NULL, finished_at = NULL, run_at = now()
+         lease_token = NULL, locked_until = NULL, finished_at = NULL, run_at = now()
      WHERE id = $1 AND state = 'dead'
      RETURNING ${JOB_COLUMNS}`,
     [jobId],

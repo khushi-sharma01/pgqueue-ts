@@ -9,6 +9,7 @@ CREATE TABLE jobs (
   max_attempts    int NOT NULL DEFAULT 5,
   run_at          timestamptz NOT NULL DEFAULT now(),
   locked_by       text,
+  lease_token     uuid,
   locked_until    timestamptz,
   idempotency_key text,
   last_error      text,

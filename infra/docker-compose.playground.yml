@@ -1,0 +1,16 @@
+services:
+  demo-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: pgqueue
+      POSTGRES_PASSWORD: pgqueue
+      POSTGRES_DB: pgqueue_demo
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ../spec/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgqueue -d pgqueue_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

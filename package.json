@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "test:conformance": "vitest run spec/conformance"
+    "test:conformance": "vitest run spec/conformance",
+    "playground:api": "node dist/src/playground/server.js"
   },
   "repository": {
     "type": "git",

@@ -13,6 +13,11 @@ import { HashPool } from './hash-pool.js';
 import { runHandler } from './handlers.js';
 import { retryDelaySeconds } from './backoff.js';
 
+// A playground child must not outlive its local orchestrator.
+if (process.env.PGQUEUE_DEMO_CHILD === 'true' && process.connected) {
+  process.on('disconnect', () => process.exit(1));
+}
+
 const log = pino({ name: 'worker', level: process.env.LOG_LEVEL ?? 'info' });
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -61,10 +66,10 @@ const workerIdFor = (loopIndex: number) => `${hostname}-${process.pid}-${loopInd
 let stopping = false;
 const inFlight = new Set<Promise<void>>();
 
-async function runJob(workerId: string, job: JobRow, held: Set<string>): Promise<void> {
+async function runJob(workerId: string, job: JobRow, held: Map<string, string>): Promise<void> {
   try {
     await runHandler(job, { db, hashPool, hashExecution, log });
-    const acked = await ackJob(job.id, workerId, db);
+    const acked = await ackJob(job.id, workerId, job.lease_token!, db);
     if (!acked) {
       // The lease was lost while the handler ran: the reaper has already handed
       // this job to another worker, so this result is discarded.
@@ -76,6 +81,7 @@ async function runJob(workerId: string, job: JobRow, held: Set<string>): Promise
       const state = await failJob(
         job.id,
         workerId,
+        job.lease_token!,
         message.slice(0, 2000),
         retryDelaySeconds(job.attempts),
         db,
@@ -97,12 +103,22 @@ async function claimLoop(loopIndex: number): Promise<void> {
   const workerId = workerIdFor(loopIndex);
   // Jobs claimed by this loop that it still owns, including the rest of a batch
   // that has not started yet, so every lease it holds stays alive.
-  const held = new Set<string>();
-  const heartbeat = setInterval(() => {
-    if (held.size === 0) return;
-    heartbeatJobs([...held], workerId, leaseSeconds, db).catch((err: unknown) => {
+  const held = new Map<string, string>();
+  let renewing = false;
+  const heartbeat = setInterval(async () => {
+    if (held.size === 0 || renewing) return;
+    renewing = true;
+    const snapshot = [...held].map(([id, token]) => ({ id, token }));
+    try {
+      const renewed = new Set(await heartbeatJobs(snapshot, workerId, leaseSeconds, db));
+      for (const { id, token } of snapshot) {
+        if (!renewed.has(id) && held.get(id) === token) held.delete(id);
+      }
+    } catch (err) {
       log.warn({ err }, 'heartbeat failed');
-    });
+    } finally {
+      renewing = false;
+    }
   }, heartbeatIntervalMs);
 
   try {
@@ -121,8 +137,24 @@ async function claimLoop(loopIndex: number): Promise<void> {
         continue;
       }
 
+      for (const job of jobs) held.set(job.id, job.lease_token!);
       for (const job of jobs) {
-        held.add(job.id);
+        if (stopping) break;
+        const token = held.get(job.id);
+        if (!token) continue;
+        // Revalidate ownership immediately before running an unstarted claim.
+        try {
+          const renewed = await heartbeatJobs([{ id: job.id, token }], workerId, leaseSeconds, db);
+          if (!renewed.length) {
+            held.delete(job.id);
+            continue;
+          }
+        } catch (err) {
+          held.delete(job.id);
+          log.warn({ err, jobId: job.id }, 'cannot verify lease before execution');
+          continue;
+        }
+        if (stopping) break;
         const work = runJob(workerId, job, held);
         inFlight.add(work);
         try {

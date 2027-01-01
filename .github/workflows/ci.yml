@@ -63,3 +63,16 @@ jobs:
           curl -sf "$API_URL/healthz" > /dev/null
 
       - run: npm run test:conformance
+
+  playground-web:
+    name: Playground frontend build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: playground/web/package-lock.json
+      - run: npm ci --prefix playground/web
+      - run: npm --prefix playground/web run build
