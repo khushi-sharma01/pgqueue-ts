@@ -11,7 +11,11 @@ Any implementation of the queue must follow it.
 | `QUEUES` | none (required) | Comma-separated queue names this worker claims from |
 | `WORKER_CONCURRENCY` | 4 | Number of concurrent claim loops in the process |
 | `LEASE_SECONDS` | 30 | Lease length given to a claimed job |
-| `REAPER_INTERVAL_SECONDS` | 5 | How often the process scans for expired leases |
+| `REAPER_INTERVAL_SECONDS` | 5 | Reaper scan or standby election retry interval |
+| `REAPER_MODE` | embedded | embedded or disabled (standalone reaper uses separate entry point) |
+| `CLAIM_MODE` | notify | notify or poll |
+| `IDLE_POLL_MS` | 1000 in notify mode, 100 in poll mode | Bounded fallback polling |
+| `METRICS_PORT` | 0 | Optional worker/reaper metrics listener; zero disables |
 
 Heartbeat interval is `LEASE_SECONDS / 3`. Each claimed row carries a distinct
 lease token; all renewals and terminal updates require the token, current owner
@@ -29,7 +33,9 @@ The crash test reads the pid from this format to `kill -9` the process.
 
 ## Reaper
 
-Every worker process runs a reaper loop. Expired leases (`state = 'active' AND locked_until < now()`)
+By default every worker process runs a reaper loop. With REAPER_MODE=disabled,
+run standalone reaper replicas separately; one elected session owns recovery.
+Expired leases (`state = 'active' AND locked_until <= clock_timestamp()`)
 go back to `queued`, or to `dead` if `attempts >= max_attempts`.
 
 ## Job type `probe` (test only)

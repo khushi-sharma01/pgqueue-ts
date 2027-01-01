@@ -8,6 +8,18 @@ import {
   reapExpiredLeases,
   type JobRow,
 } from '../db/queries.js';
+import { config } from '../config.js';
+import { Wakeup } from './wakeup.js';
+import {
+  claims,
+  notifications,
+  heartbeats,
+  jobs as jobMetrics,
+  duration,
+  executing,
+  reaped as reapMetrics,
+  startMetrics,
+} from '../metrics/index.js';
 import { createPool } from '../db/pool.js';
 import { HashPool } from './hash-pool.js';
 import { runHandler } from './handlers.js';
@@ -51,7 +63,17 @@ const leaseSeconds = positiveNumber('LEASE_SECONDS', 30);
 const reaperIntervalSeconds = positiveNumber('REAPER_INTERVAL_SECONDS', 5);
 const claimBatch = Math.trunc(positiveNumber('CLAIM_BATCH', 4));
 const hashExecution = process.env.HASH_EXECUTION === 'inline' ? 'inline' : 'threads';
-const idlePollMs = 100;
+const claimMode = process.env.CLAIM_MODE ?? 'notify';
+if (!['notify', 'poll'].includes(claimMode)) throw new Error('Invalid CLAIM_MODE');
+const idlePollMs = positiveNumber('IDLE_POLL_MS', claimMode === 'notify' ? 1000 : 100);
+const reaperMode = process.env.REAPER_MODE ?? 'embedded';
+if (!['embedded', 'disabled'].includes(reaperMode)) throw new Error('Invalid REAPER_MODE');
+const wakeup = new Wakeup(config.databaseUrl, queues, (event) => {
+  notifications.inc({ event });
+  if (event === 'notification') log.debug({ event }, 'listener event');
+  else log.info({ event }, 'listener event');
+});
+let metrics: Awaited<ReturnType<typeof startMetrics>>;
 // Heartbeat interval is LEASE_SECONDS / 3, per spec/worker-contract.md.
 const heartbeatIntervalMs = Math.max(100, (leaseSeconds * 1000) / 3);
 const shutdownGraceMs = 30_000;
@@ -67,9 +89,12 @@ let stopping = false;
 const inFlight = new Set<Promise<void>>();
 
 async function runJob(workerId: string, job: JobRow, held: Map<string, string>): Promise<void> {
+  const endTimer = duration.startTimer();
+  executing.inc();
   try {
     await runHandler(job, { db, hashPool, hashExecution, log });
     const acked = await ackJob(job.id, workerId, job.lease_token!, db);
+    jobMetrics.inc({ result: acked ? 'completed' : 'lease_lost' });
     if (!acked) {
       // The lease was lost while the handler ran: the reaper has already handed
       // this job to another worker, so this result is discarded.
@@ -86,16 +111,20 @@ async function runJob(workerId: string, job: JobRow, held: Map<string, string>):
         retryDelaySeconds(job.attempts),
         db,
       );
+      jobMetrics.inc({ result: state ?? 'lease_lost' });
       if (state === undefined) {
         log.warn({ jobId: job.id, workerId }, 'lease lost before fail, reaper will requeue');
       } else if (state === 'dead') {
         log.warn({ jobId: job.id, attempts: job.attempts }, 'job moved to dead after max attempts');
       }
     } catch (failErr) {
+      jobMetrics.inc({ result: 'db_error' });
       log.error({ err: failErr, jobId: job.id }, 'could not record job failure');
     }
   } finally {
     held.delete(job.id);
+    executing.dec();
+    endTimer();
   }
 }
 
@@ -111,10 +140,12 @@ async function claimLoop(loopIndex: number): Promise<void> {
     const snapshot = [...held].map(([id, token]) => ({ id, token }));
     try {
       const renewed = new Set(await heartbeatJobs(snapshot, workerId, leaseSeconds, db));
+      heartbeats.inc({ result: 'ok' });
       for (const { id, token } of snapshot) {
         if (!renewed.has(id) && held.get(id) === token) held.delete(id);
       }
     } catch (err) {
+      heartbeats.inc({ result: 'error' });
       log.warn({ err }, 'heartbeat failed');
     } finally {
       renewing = false;
@@ -123,17 +154,20 @@ async function claimLoop(loopIndex: number): Promise<void> {
 
   try {
     while (!stopping) {
+      const version = wakeup.version();
       let jobs: JobRow[];
       try {
         jobs = await claimJobs(queues, workerId, claimBatch, leaseSeconds, db);
+        claims.inc({ result: jobs.length ? 'claimed' : 'empty' });
       } catch (err) {
+        claims.inc({ result: 'error' });
         log.error({ err }, 'claim failed, backing off');
         await sleep(500);
         continue;
       }
 
       if (jobs.length === 0) {
-        await sleep(idlePollMs);
+        await wakeup.wait(version, idlePollMs);
         continue;
       }
 
@@ -175,6 +209,7 @@ async function reaperLoop(): Promise<void> {
     try {
       const reaped = await reapExpiredLeases(db);
       for (const job of reaped) {
+        reapMetrics.inc({ state: job.state });
         log.warn(
           { jobId: job.id, queue: job.queue, attempts: job.attempts, state: job.state },
           'expired lease reaped',
@@ -190,6 +225,8 @@ async function reaperLoop(): Promise<void> {
 async function shutdown(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;
+  await wakeup.close();
+  metrics?.close();
   log.info({ signal, inFlight: inFlight.size }, 'shutting down, finishing in-flight jobs');
 
   // Stop claiming, give in-flight jobs up to 30 s to finish and ack, then leave.
@@ -208,8 +245,10 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
 
+  metrics = await startMetrics();
+  if (claimMode === 'notify') wakeup.start();
   const loops = Array.from({ length: concurrency }, (_, index) => claimLoop(index));
-  await Promise.all([reaperLoop(), ...loops]);
+  await Promise.all([...(reaperMode === 'embedded' ? [reaperLoop()] : []), ...loops]);
 }
 
 main().catch((err) => {

@@ -1,0 +1,68 @@
+{
+  "environment": {
+    "node": "v24.24.0",
+    "postgres": "PostgreSQL 19.0 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit",
+    "os": "linux",
+    "logicalCpuCount": 9,
+    "sampleMs": 5000,
+    "jobCount": 1000,
+    "concurrency": 4,
+    "batch": 4
+  },
+  "results": [
+    {
+      "run": 1,
+      "mode": "poll",
+      "idleClaimQueries": 177,
+      "idleSeconds": 5.038583049,
+      "idleQueriesPerSecond": 35.12892380232354,
+      "wakeToCompleteMs": 221.90285399999993,
+      "drainJobsPerSecond": 142.7876953077672
+    },
+    {
+      "run": 1,
+      "mode": "notify",
+      "idleClaimQueries": 19,
+      "idleSeconds": 5.058448845000001,
+      "idleQueriesPerSecond": 3.756092150418889,
+      "wakeToCompleteMs": 106.24810799999977,
+      "drainJobsPerSecond": 220.57407138962233
+    },
+    {
+      "run": 2,
+      "mode": "notify",
+      "idleClaimQueries": 16,
+      "idleSeconds": 5.026933806999998,
+      "idleQueriesPerSecond": 3.182854721046858,
+      "wakeToCompleteMs": 58.278464999999414,
+      "drainJobsPerSecond": 501.19406554129927
+    },
+    {
+      "run": 2,
+      "mode": "poll",
+      "idleClaimQueries": 174,
+      "idleSeconds": 5.038156293,
+      "idleQueriesPerSecond": 34.53644346876557,
+      "wakeToCompleteMs": 138.0312849999973,
+      "drainJobsPerSecond": 333.16972323311916
+    },
+    {
+      "run": 3,
+      "mode": "poll",
+      "idleClaimQueries": 181,
+      "idleSeconds": 5.036602829999996,
+      "idleQueriesPerSecond": 35.93692139509046,
+      "wakeToCompleteMs": 80.62661600000138,
+      "drainJobsPerSecond": 341.08402123696004
+    },
+    {
+      "run": 3,
+      "mode": "notify",
+      "idleClaimQueries": 16,
+      "idleSeconds": 5.0183596160000015,
+      "idleQueriesPerSecond": 3.1882928335759977,
+      "wakeToCompleteMs": 61.31450899999618,
+      "drainJobsPerSecond": 309.151682274755
+    }
+  ]
+}

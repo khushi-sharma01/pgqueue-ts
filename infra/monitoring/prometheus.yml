@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: api
+    static_configs:
+      - targets: ["api:3000"]
+  - job_name: workers
+    static_configs:
+      - targets: ["worker:9091"]
+  - job_name: reapers
+    static_configs:
+      - targets: ["reaper-a:9091", "reaper-b:9091"]

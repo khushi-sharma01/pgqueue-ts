@@ -88,6 +88,8 @@ export class Playground {
         CLAIM_BATCH: '1',
         LEASE_SECONDS: '6',
         REAPER_INTERVAL_SECONDS: '0.5',
+        REAPER_MODE: 'embedded',
+        METRICS_PORT: '0',
         HASH_EXECUTION: 'threads',
         LOG_LEVEL: 'info',
         PGQUEUE_DEMO_CHILD: 'true',
