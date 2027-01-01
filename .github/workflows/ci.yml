@@ -63,6 +63,12 @@ jobs:
           curl -sf "$API_URL/healthz" > /dev/null
 
       - run: npm run test:conformance
+      - name: Real database restart recovery (disposable CI service)
+        env:
+          ALLOW_DB_RESTART_TEST: "true"
+          DB_STOP_COMMAND: docker stop ${{ job.services.postgres.id }}
+          DB_START_COMMAND: docker start ${{ job.services.postgres.id }}
+        run: node scripts/db-restart-test.mjs
 
   playground-web:
     name: Playground frontend build

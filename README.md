@@ -87,7 +87,7 @@ require the current token, matching owner, active state, and an unexpired lease.
 worker's lease is no longer valid (expired or reclaimed), so the
 worker throws its result away instead of overwriting the new owner's queue state. External side effects still require idempotency.
 
-**The reaper.** Every worker process scans for `state = 'active' AND locked_until < now()`
+**The reaper.** In embedded mode every worker process scans for `state = 'active' AND locked_until <= clock_timestamp()`
 and puts those jobs back to `queued`, or straight to `dead` when `attempts >= max_attempts`.
 Without that second case a job that crashes its worker every time would loop forever.
 
@@ -225,13 +225,86 @@ What the numbers do say:
 ## What is still missing
 
 - The two build posts from the plan are not written or published yet.
-- Stretch scenarios S4 (worker scaling) and S7 (Postgres restart under load) are not
-  written yet. S7 is the one I most want, because recovery from a database restart is
-  the failure mode the crash test does not cover.
-- No `/metrics` endpoint or Prometheus/Grafana setup.
+- Full multi-worker scaling and database restart **under sustained load** still need benchmarks.
+  A real database stop/start recovery experiment now covers a single in-flight probe.
+- Prometheus/Grafana configuration is provided for local use; production alerting and dashboard validation remain follow-up work.
 - Retention and partitioning: completed jobs stay in the table, which is fine at these
   sizes and wrong at 100x them.
 
 Decisions and their trade-offs are in [docs/decisions](docs/decisions), the plan is in
 [docs/plan.md](docs/plan.md), and the running log of bugs and surprises is in
 [notes.md](notes.md).
+
+## Resilience and event-driven workers
+
+`CLAIM_MODE=notify` (default) uses one dedicated `LISTEN pgqueue_jobs` connection per
+worker process, and wakes claim loops on matching commit-time notifications. The
+jobs table is the durable source of truth: notifications are hints, not a delivery
+guarantee. A generation counter closes the empty-claim/sleep race; a reconnect
+forces a fresh claim. The default one-second fallback also finds delayed jobs,
+scheduled retries and missed notifications. Set `CLAIM_MODE=poll IDLE_POLL_MS=100`
+for the original polling baseline. With many workers, broadcast wakeups can still
+cause contention; measure before scaling.
+
+Upgrade an existing database (after the lease-token migration) with
+`psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f spec/migrations/002-job-notifications.sql`.
+The schema includes the trigger for fresh databases. Use a direct/session-pooled
+PostgreSQL connection for LISTEN and reaper election, not a transaction pooler.
+
+The embedded reaper remains the default for compatibility. To run a standalone
+HA reaper group, set `REAPER_MODE=disabled` on all workers and run two or more
+`npm run reaper` processes against the same database. One holds a session advisory
+lock on the connection that performs recovery; the standby retries every
+`REAPER_INTERVAL_SECONDS`. Failover is bounded by detection and the retry interval
+under normal connectivity, not an unconditional real-time guarantee.
+
+### Operational lab (local only)
+
+```sh
+docker compose -f infra/docker-compose.observability.yml up --build -d
+```
+
+API: http://127.0.0.1:3000, Prometheus: http://127.0.0.1:9090,
+Grafana: http://127.0.0.1:3002 (admin / pgqueue-local).
+Enqueue a job into the `reports` or `default` queue to see worker metrics.
+The API exports database job counts and health at `/metrics`; worker/reaper
+metrics are opt-in via `METRICS_PORT`, listening on loopback unless configured
+otherwise. Keep metrics and example credentials private. The lab has two reapers
+and one worker; the worker-crash Playground remains a separate disposable lab.
+
+```sh
+docker compose -f infra/docker-compose.observability.yml down -v
+```
+
+### Verification
+
+- `npm run test:conformance`: includes notification transaction/rollback and
+  leader SIGKILL failover tests.
+- `node scripts/db-restart-test.mjs`: destructive restart experiment (ONLY a
+  disposable database; requires explicit ALLOW_DB_RESTART_TEST, DATABASE_URL,
+  DB_STOP_COMMAND, DB_START_COMMAND). CI runs this against its own Postgres service.
+- `node bench/notify.mjs`: three paired local runs comparing 100 ms polling against
+  notifications + 1 s fallback; measures actual empty claim counters, a single
+  job wake-to-completion sample and 1,000-job drain throughput. Requires a built
+  app and disposable DB. Results: `bench/results/notify-comparison.json`.
+
+### Fresh paired benchmark (2027-01-01)
+
+Three paired runs on a shared Linux test environment (Node 24, embedded PostgreSQL 19;
+4 claim loops, batch size 4, 1,000 no-op jobs per drain). Medians of actual measurements:
+
+| Metric | 100 ms polling | LISTEN + 1 s fallback |
+| --- | ---: | ---: |
+| Idle claim queries/sec | 35.13 | 3.19 |
+| Single job enqueue-to-completion (observer polling) | 138 ms | 61 ms |
+| Short drain throughput (jobs/sec) | 333 | 309 |
+
+Idle claim statements fell by approximately **91%** in this setup. This compares
+two complete configurations with different fallback intervals, not a controlled
+equal-interval test of NOTIFY alone. The latency and drain samples are small,
+noisy and not production capacity claims; no throughput improvement is asserted.
+Raw run data: [notify-comparison.json](bench/results/notify-comparison.json).
+
+Neither a successfully renewed lease nor a notification proves a handler's
+external effect is exactly-once. Handlers must be idempotent. Database availability,
+connection limits, lock contention and table growth remain real trade-offs.

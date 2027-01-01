@@ -71,7 +71,7 @@ export function toJob(row: JobRow): Job {
   };
 }
 
-type Db = pg.Pool | pg.PoolClient;
+type Db = pg.Pool | pg.PoolClient | pg.Client;
 
 export interface EnqueueInput {
   queue: string;
