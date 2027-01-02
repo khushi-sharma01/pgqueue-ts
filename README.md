@@ -7,6 +7,8 @@ A PostgreSQL-backed job queue and reliability playground built with TypeScript a
 
 **I built a job queue. Then I started trying to break it.**
 
+[Read the technical blog on Medium](https://khushi-sharma01.medium.com/i-built-a-postgresql-job-queue-then-i-started-trying-to-break-it-eb8078ec2294) · [LinkedIn launch post](https://www.linkedin.com/feed/update/urn:li:activity:7545005015464230912/)
+
 Kill a worker mid-job, watch its lease expire, and see a replacement worker recover the same job. The Playground runs real worker processes against an isolated PostgreSQL database.
 
 <p align="center">
