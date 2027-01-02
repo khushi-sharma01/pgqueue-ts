@@ -1,5 +1,14 @@
-node_modules
-dist
+node_modules/
+dist/
+coverage/
+
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
 *.log
 .DS_Store

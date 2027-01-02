@@ -1,5 +1,11 @@
 # PGQueue Playground
 
+<p align="center">
+  <img src="../docs/assets/worker-crash-recovery.gif" alt="Worker crash and lease recovery in the real Playground" width="600" />
+</p>
+
+*Real experiment captures, condensed for playback. See the [main README](../README.md#worker-crash-playground) for individual screenshots and the recorded metrics timeline.*
+
 A local fault-injection lab using the real queue implementation: React and Fastify
 show a dedicated Node worker being killed, its lease expiring, the reaper
 requeuing the job, and a second worker acknowledging it.

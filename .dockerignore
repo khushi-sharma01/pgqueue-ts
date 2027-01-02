@@ -6,3 +6,9 @@ playground/web/dist
 bench/results
 .env
 *.log
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx

@@ -1,37 +1,86 @@
-# pgqueue-ts
+# PGQueue
 
-A job queue on Postgres and Node, built to stay correct when workers crash, plus the
-benchmarks that show where it breaks under load.
+[![CI](https://github.com/khushi-sharma01/pgqueue-ts/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/khushi-sharma01/pgqueue-ts/actions/workflows/ci.yml)
+[![License: ISC](https://img.shields.io/badge/license-ISC-blue.svg)](LICENSE)
 
-Clients enqueue work over HTTP. A pool of workers claims jobs straight from the
-database with `FOR UPDATE SKIP LOCKED`, runs them under a lease, and acks or fails them.
-If a worker dies mid-job, the lease expires, a reaper puts the job back, and another
-worker finishes it.
+A PostgreSQL-backed job queue and reliability playground built with TypeScript and Node.js.
 
-**Status:** the conformance suite is green in CI, `make bench` reproduces the numbers
-below, and the crash test kills a worker with `kill -9` on every run.
+**I built a job queue. Then I started trying to break it.**
 
+Kill a worker mid-job, watch its lease expire, and see a replacement worker recover the same job. The Playground runs real worker processes against an isolated PostgreSQL database.
+
+<p align="center">
+  <img src="docs/assets/worker-crash-recovery.gif" alt="Real Playground captures: Worker A claims a job, crashes, and Worker B completes it after lease recovery" width="700" />
+</p>
+
+*Actual experiment screenshots with condensed playback. The measured crash-to-reclaim time in this run was 4.993 seconds; the replacement job finished afterward.*
+
+[Quick start](#quick-start) · [Architecture](#architecture) · [Playground](#worker-crash-playground) · [Benchmarks](#benchmarks) · [API](#api) · [Trade-offs](#what-it-guarantees-and-what-it-does-not)
+
+## Features
+
+- Atomic batch claiming with `FOR UPDATE SKIP LOCKED`, renewable leases, and fenced acknowledgements.
+- At-least-once delivery, enqueue idempotency, delayed jobs, retries and dead-letter handling.
+- Event-driven claiming with PostgreSQL `LISTEN/NOTIFY` and fallback polling.
+- Standalone highly available reapers using session advisory locks.
+- Worker crash, database restart and reaper failover integration tests.
+- React failure playground, Prometheus metrics and Grafana dashboards.
+
+In a paired local benchmark, the notification configuration reduced idle claim queries by **approximately 91%** (35.13 to 3.19 queries/s). This is a configuration-specific result, not a production throughput claim.
+
+## Quick start
+
+Run the complete local lab with Docker Compose:
+
+```bash
+git clone https://github.com/khushi-sharma01/pgqueue-ts.git
+cd pgqueue-ts
+docker compose -f infra/docker-compose.observability.yml up --build -d --wait
 ```
-              HTTP                     SQL
-   k6  ─────────────►  Fastify API  ─────────────►  ┌──────────────┐
- (load gen)            enqueue · status · stats     │  PostgreSQL  │
-                                                     │  jobs table  │
-                       Worker pool  ◄───────────────►│  partial idx │
-                       claim · run · ack             │  leases      │
-                       heartbeat · reaper            └──────────────┘
+
+| Service | Address |
+| --- | --- |
+| Playground | [localhost:5173](http://127.0.0.1:5173) |
+| Queue API | [localhost:3000/healthz](http://127.0.0.1:3000/healthz) |
+| Prometheus | [localhost:9090](http://127.0.0.1:9090) |
+| Grafana crash recovery dashboard | [localhost:3002/d/pgqueue-playground](http://127.0.0.1:3002/d/pgqueue-playground) |
+
+Open the Playground and select **Run crash experiment**. The dashboard is backed by actual isolated job records and worker events. The local Grafana credentials and standalone setup are documented in [playground/README.md](playground/README.md).
+
+This is a disposable local lab, not a hosted service. Do not expose the API, metrics, demo endpoints or example credentials publicly. To stop the lab, run:
+
+```bash
+docker compose -f infra/docker-compose.observability.yml down
 ```
 
-Workers talk to Postgres directly, not through the API, so the claim path is the hot
-path and the API stays free for enqueues.
+## Architecture
 
-## Interactive worker crash playground
+![PGQueue architecture, enqueue API, PostgreSQL, workers, standalone reapers and monitoring](docs/assets/architecture.png)
 
-Run a real failure experiment locally: watch a worker claim a job, terminate it,
-observe the lease expire, and see a replacement worker recover the same job.
-The React dashboard reads actual database state and worker events.
+Workers claim directly from PostgreSQL rather than through the API. The database coordinates job state and ownership; the separate reaper group handles expired leases. Embedded reaping remains available and is used by the isolated Playground.
 
-See [playground/README.md](playground/README.md) for the isolated PostgreSQL setup
-and two-terminal start instructions. The demo is local-only by design.
+## Worker crash playground
+
+<table>
+  <tr>
+    <th>1. Worker A claims</th>
+    <th>2. Worker A crashes</th>
+    <th>3. Worker B completes</th>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/worker-active.png" alt="Original job active, attempt one" width="260" /></td>
+    <td><img src="docs/assets/worker-crashed.png" alt="Worker A terminated and lease counting down" width="260" /></td>
+    <td><img src="docs/assets/recovery-complete.png" alt="Recovery verified with two attempts" width="260" /></td>
+  </tr>
+</table>
+
+The first execution stays unfinished; a different worker completes attempt two after the original lease expires. The three screenshots are from the same real local experiment.
+
+![Recorded lease, worker state, attempts and recovery counters during the crash experiment](docs/assets/crash-timeline.png)
+
+*Timeline generated from actual Playground metrics samples, not a Grafana screenshot. The dedicated Grafana dashboard is provisioned by the local Compose lab.*
+
+See [Playground setup and monitoring](playground/README.md) for more details.
 
 ## What it guarantees, and what it does not
 
@@ -144,9 +193,9 @@ make report         # rebuilds bench/results/summary.md from the recorded runs
 
 What a passing run looks like:
 
-- `make test-conformance` ends with `Test Files 5 passed (5)` and `Tests 6 passed (6)`,
-  in about 26 s of test time. That is crash recovery, contention (10,000 jobs), delayed
-  jobs, retries and dead-letter, and idempotency.
+- `make test-conformance` runs nine conformance test files covering crash recovery,
+  contention (10,000 jobs), delayed jobs, retries and dead-letter, idempotency, leases,
+  notifications, Playground behavior and reaper failover. Runtime varies by machine.
 - `make bench` prints one line per run, for example
   `S2 drain 20k noop jobs run 1 ... 1712 jobs/s, 20000/20000 completed`, and finishes by
   writing `bench/results/summary.md`. Your numbers will not match the ones in this README
@@ -222,12 +271,11 @@ What the numbers do say:
   It still keeps the event loop free for claims and heartbeats, which is the reason it
   stays.
 
-## What is still missing
+## Limitations and next experiments
 
-- The two build posts from the plan are not written or published yet.
 - Full multi-worker scaling and database restart **under sustained load** still need benchmarks.
   A real database stop/start recovery experiment now covers a single in-flight probe.
-- Prometheus/Grafana configuration is provided for local use; production alerting and dashboard validation remain follow-up work.
+- Prometheus/Grafana are validated by the local Compose integration test; production alerting and operational hardening remain follow-up work.
 - Retention and partitioning: completed jobs stay in the table, which is fine at these
   sizes and wrong at 100x them.
 
@@ -316,6 +364,12 @@ equal-interval test of NOTIFY alone. The latency and drain samples are small,
 noisy and not production capacity claims; no throughput improvement is asserted.
 Raw run data: [notify-comparison.json](bench/results/notify-comparison.json).
 
+![Paired polling versus LISTEN/NOTIFY benchmark results](docs/assets/notify-benchmark.png)
+
 Neither a successfully renewed lease nor a notification proves a handler's
 external effect is exactly-once. Handlers must be idempotent. Database availability,
 connection limits, lock contention and table growth remain real trade-offs.
+
+## License
+
+[ISC](LICENSE).
